@@ -2,6 +2,8 @@
   <img src="caibao.png" alt="CaiBao" width="400">
 </p>
 
+<!-- Full resolution logo: assets/caibao-full.png -->
+
 # Caibao 菜包
 
 A [BubbleTea](https://github.com/charmbracelet/bubbletea)-inspired TUI framework for [Bun](https://bun.sh).
