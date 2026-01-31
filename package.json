@@ -18,6 +18,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "test": "bun test",
     "example": "bun run examples/counter.ts",
     "example:todos": "bun run examples/todos.ts",
     "example:spinner": "bun run examples/spinner-demo.ts"
