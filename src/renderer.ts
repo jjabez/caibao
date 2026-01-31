@@ -6,7 +6,7 @@
  */
 
 import { cursor, screen, line } from "./ansi";
-import { stripAnsi } from "./ansi";
+import { stripAnsi, visibleLength } from "./ansi";
 
 export interface RendererOptions {
   /** Output stream (default: process.stdout) */
@@ -60,9 +60,8 @@ export class Renderer {
    */
   private write(str: string): void {
     this.output.write(str);
-    // Update cursor position based on visible characters written
-    const visibleLen = stripAnsi(str).length;
-    this.cursorCol += visibleLen;
+    // Update cursor position based on visible width (handles wide chars)
+    this.cursorCol += visibleLength(str);
   }
 
   /**
@@ -193,8 +192,9 @@ export class Renderer {
         this.write(newLine);
 
         // If new line is shorter than old line, clear the rest
-        const newVisibleLen = stripAnsi(newLine).length;
-        const oldVisibleLen = stripAnsi(oldLine).length;
+        // Use visibleLength to handle wide characters (CJK, emoji)
+        const newVisibleLen = visibleLength(newLine);
+        const oldVisibleLen = visibleLength(oldLine);
         if (newVisibleLen < oldVisibleLen) {
           this.clearToEOL();
         }

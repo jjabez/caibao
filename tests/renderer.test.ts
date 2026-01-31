@@ -299,6 +299,82 @@ describe("Renderer", () => {
   });
 });
 
+describe("wide character rendering", () => {
+  let mockStream: MockWriteStream;
+  let renderer: Renderer;
+
+  beforeEach(() => {
+    mockStream = new MockWriteStream();
+    renderer = new Renderer({
+      output: mockStream as unknown as NodeJS.WriteStream,
+      altScreen: false,
+    });
+  });
+
+  it("clears properly when CJK line is replaced with shorter ASCII", () => {
+    // "你好" = 2 chars but 4 visual columns
+    renderer.render("你好");
+    mockStream.clear();
+
+    // "abc" = 3 chars but only 3 visual columns (less than 4)
+    renderer.render("abc");
+    const output = mockStream.getOutput();
+
+    // Should clear to end of line because visual width decreased
+    expect(output).toContain("\x1b[0K");
+  });
+
+  it("clears properly when emoji line is replaced with shorter ASCII", () => {
+    // "😀😀" = 2 emoji, 4 visual columns
+    renderer.render("😀😀");
+    mockStream.clear();
+
+    // "hi" = 2 chars, 2 visual columns
+    renderer.render("hi");
+    const output = mockStream.getOutput();
+
+    // Should clear to end of line
+    expect(output).toContain("\x1b[0K");
+  });
+
+  it("does not clear when ASCII replaces shorter CJK", () => {
+    // "中" = 1 char, 2 visual columns
+    renderer.render("中");
+    mockStream.clear();
+
+    // "abc" = 3 chars, 3 visual columns (more than 2)
+    renderer.render("abc");
+    const output = mockStream.getOutput();
+
+    // Should NOT clear (new line is visually wider)
+    expect(output).not.toContain("\x1b[0K");
+  });
+
+  it("handles mixed CJK and ASCII correctly", () => {
+    // "hello中文world" mixed content
+    renderer.render("hello中文world");
+    mockStream.clear();
+
+    // Shorter replacement
+    renderer.render("hi");
+    const output = mockStream.getOutput();
+
+    // Should clear the remaining columns
+    expect(output).toContain("\x1b[0K");
+  });
+
+  it("handles lines with only emoji", () => {
+    renderer.render("🎉🎊🎁");
+    mockStream.clear();
+
+    renderer.render("!");
+    const output = mockStream.getOutput();
+
+    // 3 emoji = 6 columns, "!" = 1 column, should clear
+    expect(output).toContain("\x1b[0K");
+  });
+});
+
 describe("createRenderer", () => {
   it("creates a renderer instance", () => {
     const mockStream = new MockWriteStream();
