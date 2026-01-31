@@ -86,32 +86,65 @@ function expandTabs(text: string, tabWidth: number = 4): string {
 
 /**
  * Truncate text to max width, adding ellipsis if needed
+ * Properly handles ANSI codes, wide chars, and grapheme clusters
  */
 function truncateWidth(text: string, maxWidth: number): string {
-  const visible = stripAnsi(text);
-  if (visible.length <= maxWidth) return text;
+  if (visibleLength(text) <= maxWidth) return text;
 
-  // Need to truncate - find the position to cut
-  let visibleCount = 0;
-  let cutIndex = 0;
+  // Reserve 1 column for ellipsis
+  const targetWidth = maxWidth - 1;
+  if (targetWidth <= 0) return "…";
+
+  // Use Intl.Segmenter for proper grapheme segmentation
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let result = "";
+  let currentWidth = 0;
+  let inAnsi = false;
+  let ansiBuffer = "";
 
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\x1b") {
-      // Skip ANSI sequence
-      const endIndex = text.indexOf("m", i);
-      if (endIndex !== -1) {
-        i = endIndex;
-        continue;
-      }
+    const char = text[i];
+
+    // Track ANSI sequences
+    if (char === "\x1b") {
+      inAnsi = true;
+      ansiBuffer = char;
+      continue;
     }
-    visibleCount++;
-    if (visibleCount >= maxWidth - 1) {
-      cutIndex = i + 1;
+
+    if (inAnsi) {
+      ansiBuffer += char;
+      if (char >= "A" && char <= "Z" || char >= "a" && char <= "z") {
+        // End of ANSI sequence - include it in result
+        result += ansiBuffer;
+        inAnsi = false;
+        ansiBuffer = "";
+      }
+      continue;
+    }
+
+    // Check if this starts a multi-byte grapheme
+    const remaining = text.slice(i);
+    const segments = [...segmenter.segment(remaining)];
+    if (segments.length === 0) break;
+
+    const grapheme = segments[0].segment;
+    const graphemeLen = grapheme.length;
+
+    // Calculate width of this grapheme
+    const stripped = stripAnsi(grapheme);
+    const width = visibleLength(stripped);
+
+    if (currentWidth + width > targetWidth) {
       break;
     }
+
+    result += grapheme;
+    currentWidth += width;
+    i += graphemeLen - 1; // -1 because loop will increment
   }
 
-  return text.slice(0, cutIndex) + "…";
+  return result + "…";
 }
 
 /**
@@ -200,15 +233,15 @@ export function render(text: string, style: Style = {}): string {
     const lineWidth = visibleLength(line);
     const innerWidth = contentWidth - padLeft - padRight;
 
-    // Align text within the inner width
+    // Align text within the inner width (clamp to 0 to avoid RangeError on repeat)
     let alignedLine = line;
     if (style.align === "center") {
-      const space = innerWidth - lineWidth;
+      const space = Math.max(0, innerWidth - lineWidth);
       const leftSpace = Math.floor(space / 2);
       const rightSpace = space - leftSpace;
       alignedLine = " ".repeat(leftSpace) + line + " ".repeat(rightSpace);
     } else if (style.align === "right") {
-      alignedLine = " ".repeat(innerWidth - lineWidth) + line;
+      alignedLine = " ".repeat(Math.max(0, innerWidth - lineWidth)) + line;
     } else {
       alignedLine = line + " ".repeat(Math.max(0, innerWidth - lineWidth));
     }

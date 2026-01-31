@@ -2,9 +2,9 @@
  * Bao Runtime - The TEA event loop
  */
 
-import { parseInput } from "./input";
+import { parseInput, InputBuffer } from "./input";
 import { screen, cursor } from "./ansi";
-import type { Model, Msg, Cmd, WindowSizeMsg, ResumeMsg } from "./types";
+import type { Model, Msg, Cmd, ResizeMsg, ResumeMsg } from "./types";
 import { isQuit, isSuspend, getWindowSize } from "./types";
 import { isBatch, isSequence, isSetTitle, isPrintln, type BatchMsg, type SequenceMsg } from "./commands";
 import { Renderer } from "./renderer";
@@ -53,7 +53,9 @@ const focusReporting = {
   disable: "\x1b[?1004l",
 };
 
-/** Async command type */
+/**
+ * @deprecated Use Cmd<M> instead - it now supports both sync and async commands
+ */
 export type AsyncCmd<M extends Msg = Msg> = (() => Promise<M | null>) | null;
 
 /** Program state for external access */
@@ -440,13 +442,16 @@ async function runInternal<M extends Msg>(
   // Initial render
   render();
 
-  // Input loop
+  // Input loop with buffered parsing
+  const inputBuffer = new InputBuffer();
+
   return new Promise<Model<M>>((resolve) => {
     state.messageHandler = (msg: M) => {
       if (!state.running) return;
 
       const shouldContinue = handleMsg(msg);
       if (!shouldContinue) {
+        inputBuffer.clear();
         cleanup();
         process.stdout.removeListener("resize", handleResize);
         process.stdin.removeListener("data", onData);
@@ -454,10 +459,8 @@ async function runInternal<M extends Msg>(
       }
     };
 
-    const onData = (data: Buffer) => {
+    const processMessage = (msg: M) => {
       if (!state.running) return;
-
-      const msg = parseInput(data) as M;
 
       // Handle ctrl+c as quit
       if (
@@ -470,6 +473,7 @@ async function runInternal<M extends Msg>(
         "ctrl" in msg &&
         msg.ctrl
       ) {
+        inputBuffer.clear();
         cleanup();
         process.stdout.removeListener("resize", handleResize);
         process.stdin.removeListener("data", onData);
@@ -479,11 +483,17 @@ async function runInternal<M extends Msg>(
 
       const shouldContinue = handleMsg(msg);
       if (!shouldContinue) {
+        inputBuffer.clear();
         cleanup();
         process.stdout.removeListener("resize", handleResize);
         process.stdin.removeListener("data", onData);
         resolve(state.model);
       }
+    };
+
+    const onData = (data: Buffer) => {
+      if (!state.running) return;
+      inputBuffer.parse(data, (msg) => processMessage(msg as M));
     };
 
     process.stdin.on("data", onData);

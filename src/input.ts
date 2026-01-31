@@ -5,6 +5,172 @@
 import type { InputMsg, KeyMsg, MouseMsg, PasteMsg, FocusMsg } from "./types";
 
 /**
+ * InputBuffer handles buffering for partial escape sequences
+ * that may arrive across multiple reads
+ */
+export class InputBuffer {
+  private buffer: Buffer = Buffer.alloc(0);
+  private timeout: ReturnType<typeof setTimeout> | null = null;
+  private timeoutMs: number;
+
+  constructor(timeoutMs: number = 50) {
+    this.timeoutMs = timeoutMs;
+  }
+
+  /**
+   * Add data to the buffer and return any complete messages
+   */
+  parse(data: Buffer, onMessage: (msg: InputMsg) => void): void {
+    // Clear any pending timeout
+    if (this.timeout) {
+      clearTimeout(this.timeout);
+      this.timeout = null;
+    }
+
+    // Append to buffer
+    this.buffer = Buffer.concat([this.buffer, data]);
+
+    // Try to parse complete sequences
+    this.flush(onMessage);
+  }
+
+  /**
+   * Flush the buffer, parsing all complete sequences
+   */
+  private flush(onMessage: (msg: InputMsg) => void): void {
+    while (this.buffer.length > 0) {
+      const result = this.tryParse();
+      if (result === null) {
+        // Incomplete sequence - wait for more data or timeout
+        this.timeout = setTimeout(() => {
+          // Timeout: treat remaining buffer as individual bytes
+          while (this.buffer.length > 0) {
+            const msg = parseInput(this.buffer.slice(0, 1));
+            onMessage(msg);
+            this.buffer = this.buffer.slice(1);
+          }
+        }, this.timeoutMs);
+        break;
+      }
+
+      const [msg, consumed] = result;
+      onMessage(msg);
+      this.buffer = this.buffer.slice(consumed);
+    }
+  }
+
+  /**
+   * Try to parse a complete sequence from the buffer
+   * Returns [message, bytes consumed] or null if incomplete
+   */
+  private tryParse(): [InputMsg, number] | null {
+    const bytes = [...this.buffer];
+    const str = this.buffer.toString("utf8");
+
+    // Check for bracketed paste (need both start and end)
+    if (str.startsWith(PASTE_START)) {
+      const endIdx = str.indexOf(PASTE_END);
+      if (endIdx === -1) {
+        return null; // Wait for end sequence
+      }
+      const msg = parseBracketedPasteFromString(str);
+      return [msg, Buffer.byteLength(str.slice(0, endIdx + PASTE_END.length))];
+    }
+
+    // Check for SGR mouse (need complete sequence ending in M or m)
+    if (bytes[0] === 27 && bytes[1] === 91 && bytes[2] === 60) {
+      const mIdx = str.search(/[Mm]/);
+      if (mIdx === -1) {
+        return null; // Wait for terminator
+      }
+      const seqLen = mIdx + 1;
+      const msg = parseInput(this.buffer.slice(0, seqLen));
+      return [msg, seqLen];
+    }
+
+    // Check for CSI sequences (ESC [ ... ending in letter)
+    if (bytes[0] === 27 && bytes[1] === 91) {
+      // Find terminating byte (letter or ~)
+      for (let i = 2; i < bytes.length; i++) {
+        const b = bytes[i];
+        if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 126) {
+          const msg = parseInput(this.buffer.slice(0, i + 1));
+          return [msg, i + 1];
+        }
+      }
+      return null; // Wait for terminator
+    }
+
+    // Check for SS3 sequences (ESC O ...)
+    if (bytes[0] === 27 && bytes[1] === 79) {
+      if (bytes.length < 3) {
+        return null; // Wait for third byte
+      }
+      const msg = parseInput(this.buffer.slice(0, 3));
+      return [msg, 3];
+    }
+
+    // Check for simple escape
+    if (bytes[0] === 27 && bytes.length === 1) {
+      // Could be start of sequence or bare escape - use timeout
+      return null;
+    }
+
+    // Check for Alt+key (ESC + char)
+    if (bytes[0] === 27 && bytes.length >= 2 && bytes[1] >= 32 && bytes[1] < 127) {
+      // Check if this could be start of a longer sequence
+      if (bytes[1] === 91 || bytes[1] === 79) {
+        return null; // Wait for more
+      }
+      const msg = parseInput(this.buffer.slice(0, 2));
+      return [msg, 2];
+    }
+
+    // Single byte or UTF-8 character
+    const charLen = this.getUtf8CharLength(bytes[0]);
+    if (bytes.length < charLen) {
+      return null; // Incomplete UTF-8
+    }
+    const msg = parseInput(this.buffer.slice(0, charLen));
+    return [msg, charLen];
+  }
+
+  /**
+   * Get the expected length of a UTF-8 character from its first byte
+   */
+  private getUtf8CharLength(firstByte: number): number {
+    if ((firstByte & 0x80) === 0) return 1;
+    if ((firstByte & 0xe0) === 0xc0) return 2;
+    if ((firstByte & 0xf0) === 0xe0) return 3;
+    if ((firstByte & 0xf8) === 0xf0) return 4;
+    return 1; // Invalid UTF-8, treat as single byte
+  }
+
+  /**
+   * Clear the buffer and any pending timeout
+   */
+  clear(): void {
+    this.buffer = Buffer.alloc(0);
+    if (this.timeout) {
+      clearTimeout(this.timeout);
+      this.timeout = null;
+    }
+  }
+}
+
+/**
+ * Parse bracketed paste from string (helper for InputBuffer)
+ */
+function parseBracketedPasteFromString(str: string): PasteMsg {
+  let content = str.slice(PASTE_START.length);
+  const endIdx = content.indexOf(PASTE_END);
+  if (endIdx !== -1) {
+    content = content.slice(0, endIdx);
+  }
+  return { type: "paste", text: content };
+}
+
+/**
  * Mouse button types
  */
 export type MouseButton =
@@ -239,22 +405,19 @@ function parseSS3(byte: number): InputMsg {
 /**
  * Parse SGR mouse events: ESC [ < Cb ; Cx ; Cy (M or m)
  */
-function parseSGRMouse(data: Buffer): MouseMsg {
+function parseSGRMouse(data: Buffer): MouseMsg | KeyMsg {
   const str = data.toString("utf8");
   // Format: ESC [ < Cb ; Cx ; Cy M  or  ESC [ < Cb ; Cx ; Cy m
   const match = str.match(/^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/);
 
   if (!match) {
-    // Return a default mouse event if parsing fails
+    // Return as unknown key event instead of phantom mouse click
     return {
-      type: "mouse",
-      x: 0,
-      y: 0,
-      button: "none",
-      action: "press",
-      shift: false,
-      alt: false,
+      type: "key",
+      key: `[<${str.slice(3)}`,
       ctrl: false,
+      alt: false,
+      shift: false,
     };
   }
 

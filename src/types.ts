@@ -11,33 +11,11 @@ export type Msg = unknown;
 
 /**
  * Cmd is an IO operation that returns a message when complete.
- * Return null for no command.
+ * Return null for no command. Commands can be sync or async.
  */
-export type Cmd<M extends Msg = Msg> = (() => M | null) | null;
-
-/**
- * Batch multiple commands together. They run concurrently.
- */
-export function batch<M extends Msg>(...cmds: Cmd<M>[]): Cmd<M> {
-  const validCmds = cmds.filter((c): c is () => M | null => c !== null);
-  if (validCmds.length === 0) return null;
-
-  return () => {
-    // Run all commands, return first non-null result
-    for (const cmd of validCmds) {
-      const result = cmd();
-      if (result !== null) return result;
-    }
-    return null;
-  };
-}
-
-/**
- * Sequence commands - they run one after another.
- */
-export function sequence<M extends Msg>(...cmds: Cmd<M>[]): Cmd<M> {
-  return batch(...cmds); // For now, same as batch
-}
+export type Cmd<M extends Msg = Msg> =
+  | (() => M | null | Promise<M | null>)
+  | null;
 
 /**
  * No command - convenience constant
@@ -282,7 +260,7 @@ export function isCtrl(msg: Msg, key: string): msg is KeyMsg {
 }
 
 /**
- * WindowSizeMsg is sent when the terminal is resized
+ * @deprecated Use ResizeMsg instead
  */
 export interface WindowSizeMsg {
   readonly type: "windowSize";
@@ -291,11 +269,11 @@ export interface WindowSizeMsg {
 }
 
 /**
- * Get the current terminal size
+ * Get the current terminal size as a ResizeMsg
  */
-export function getWindowSize(): WindowSizeMsg {
+export function getWindowSize(): ResizeMsg {
   return {
-    type: "windowSize",
+    type: "resize",
     width: process.stdout.columns ?? 80,
     height: process.stdout.rows ?? 24,
   };

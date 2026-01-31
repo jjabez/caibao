@@ -192,8 +192,115 @@ export function stripAnsi(str: string): string {
 }
 
 /**
- * Get visible length of a string (excluding ANSI codes)
+ * Check if a code point is a wide character (takes 2 columns)
+ * Covers CJK, fullwidth forms, and some symbols
+ */
+function isWideCodePoint(cp: number): boolean {
+  return (
+    // CJK Unified Ideographs and extensions
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x20000 && cp <= 0x2a6df) ||
+    (cp >= 0x2a700 && cp <= 0x2ebef) ||
+    (cp >= 0x30000 && cp <= 0x323af) ||
+    // CJK Compatibility Ideographs
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    // Hangul Syllables
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    // Hangul Jamo
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    // CJK Symbols and Punctuation
+    (cp >= 0x3000 && cp <= 0x303f) ||
+    // Hiragana
+    (cp >= 0x3040 && cp <= 0x309f) ||
+    // Katakana
+    (cp >= 0x30a0 && cp <= 0x30ff) ||
+    // Fullwidth Forms
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    // Enclosed CJK Letters and Months
+    (cp >= 0x3200 && cp <= 0x32ff) ||
+    // CJK Compatibility
+    (cp >= 0x3300 && cp <= 0x33ff) ||
+    // Bopomofo
+    (cp >= 0x3100 && cp <= 0x312f)
+  );
+}
+
+/**
+ * Check if a code point is a zero-width character
+ */
+function isZeroWidth(cp: number): boolean {
+  return (
+    // Combining marks
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    // Zero-width characters
+    cp === 0x200b || // ZERO WIDTH SPACE
+    cp === 0x200c || // ZERO WIDTH NON-JOINER
+    cp === 0x200d || // ZERO WIDTH JOINER
+    cp === 0xfeff || // BYTE ORDER MARK / ZERO WIDTH NO-BREAK SPACE
+    // Variation selectors
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xe0100 && cp <= 0xe01ef)
+  );
+}
+
+/**
+ * Get the display width of a single grapheme cluster
+ */
+function graphemeWidth(grapheme: string): number {
+  // Empty grapheme
+  if (grapheme.length === 0) return 0;
+
+  // Get first code point
+  const cp = grapheme.codePointAt(0)!;
+
+  // Check for emoji (most emoji are wide)
+  // Emoji ranges are complex; this is a simplified check
+  if (
+    (cp >= 0x1f300 && cp <= 0x1f9ff) || // Misc Symbols and Pictographs, Emoticons, etc.
+    (cp >= 0x2600 && cp <= 0x26ff) || // Misc Symbols
+    (cp >= 0x2700 && cp <= 0x27bf) || // Dingbats
+    (cp >= 0x1f600 && cp <= 0x1f64f) || // Emoticons
+    (cp >= 0x1f680 && cp <= 0x1f6ff) || // Transport and Map Symbols
+    (cp >= 0x1fa00 && cp <= 0x1faff) // Chess, Extended-A
+  ) {
+    return 2;
+  }
+
+  // Check for regional indicators (flags) - always come in pairs forming wide chars
+  if (cp >= 0x1f1e6 && cp <= 0x1f1ff) {
+    return grapheme.length >= 4 ? 2 : 1; // Flag emoji (2 regional indicators)
+  }
+
+  // Zero-width characters
+  if (isZeroWidth(cp)) return 0;
+
+  // Wide CJK characters
+  if (isWideCodePoint(cp)) return 2;
+
+  // Default: 1 column
+  return 1;
+}
+
+/**
+ * Get visible display width of a string (excluding ANSI codes)
+ * Accounts for wide characters (CJK, emoji) and zero-width characters
  */
 export function visibleLength(str: string): number {
-  return stripAnsi(str).length;
+  const stripped = stripAnsi(str);
+
+  // Use Intl.Segmenter for proper grapheme segmentation
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let width = 0;
+
+  for (const { segment } of segmenter.segment(stripped)) {
+    width += graphemeWidth(segment);
+  }
+
+  return width;
 }

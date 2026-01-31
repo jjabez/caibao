@@ -97,7 +97,7 @@ const fetchData = (): Cmd<Msg> => async () => {
 
 // Timed command
 import { after } from "caibao";
-const delayedMsg = after(1000, { type: "timeout" });
+const delayedMsg = after(1000, () => ({ type: "timeout" }));
 ```
 
 ## Styling

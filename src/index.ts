@@ -3,8 +3,8 @@
  *
  * @example
  * ```typescript
- * import { run, style, quit, isKey } from "bao";
- * import type { Model, Cmd, KeyMsg } from "bao";
+ * import { run, style, quit, isKey } from "caibao";
+ * import type { Model, Cmd, KeyMsg } from "caibao";
  *
  * type Msg = KeyMsg;
  *
@@ -43,8 +43,6 @@ export type {
   WindowSizeMsg,
 } from "./types";
 export {
-  batch,
-  sequence,
   none,
   quit,
   isQuit,
@@ -69,8 +67,8 @@ export type { RendererOptions } from "./renderer";
 // Commands
 export {
   quitCmd,
-  batch as batchCmd,
-  sequence as sequenceCmd,
+  batch,
+  sequence,
   isBatch,
   isSequence,
   tick,
@@ -178,7 +176,7 @@ export {
 } from "./compress";
 
 // Input parsing
-export { parseInput } from "./input";
+export { parseInput, InputBuffer } from "./input";
 
 // Components
 export {

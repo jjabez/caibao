@@ -116,24 +116,22 @@ export function isTick(msg: Msg): msg is TickMsg {
 
 /**
  * Create a tick command that fires after a delay
+ * @deprecated Use after() instead - tick() is an alias for after()
  */
 export function tick<M extends Msg>(ms: number, fn: (time: Date) => M): Cmd<M> {
-  return () => {
-    const start = Date.now();
-    while (Date.now() - start < ms) {
-      // Busy wait for sync version
-    }
+  return async () => {
+    await Bun.sleep(ms);
     return fn(new Date());
   };
 }
 
 /**
- * Create an async tick command (preferred)
+ * Create an async tick command (preferred over sync tick)
  */
 export function after<M extends Msg>(
   ms: number,
   fn: (time: Date) => M
-): () => Promise<M> {
+): Cmd<M> {
   return async () => {
     await Bun.sleep(ms);
     return fn(new Date());
@@ -147,7 +145,7 @@ export function after<M extends Msg>(
 export function every<M extends Msg>(
   ms: number,
   fn: (time: Date) => M
-): () => Promise<M> {
+): Cmd<M> {
   return async () => {
     const now = Date.now();
     // Calculate time until next interval boundary
@@ -169,7 +167,7 @@ export interface ExecResultMsg {
   error?: Error;
 }
 
-export function exec(command: string[]): () => Promise<ExecResultMsg> {
+export function exec(command: string[]): Cmd<ExecResultMsg> {
   return async () => {
     try {
       const proc = Bun.spawn(command, {
@@ -216,7 +214,7 @@ export interface FetchResultMsg {
 export function fetchUrl(
   url: string,
   options?: RequestInit
-): () => Promise<FetchResultMsg> {
+): Cmd<FetchResultMsg> {
   return async () => {
     try {
       const response = await fetch(url, options);
@@ -257,7 +255,7 @@ export interface FileResultMsg {
   error?: Error;
 }
 
-export function readFile(path: string): () => Promise<FileResultMsg> {
+export function readFile(path: string): Cmd<FileResultMsg> {
   return async () => {
     try {
       const contents = await Bun.file(path).text();
@@ -290,7 +288,7 @@ export interface WriteResultMsg {
 export function writeFile(
   path: string,
   contents: string
-): () => Promise<WriteResultMsg> {
+): Cmd<WriteResultMsg> {
   return async () => {
     try {
       await Bun.write(path, contents);
