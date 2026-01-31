@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="caibao.png" alt="CaiBao" width="400">
+</p>
+
 # Caibao 菜包
 
 A [BubbleTea](https://github.com/charmbracelet/bubbletea)-inspired TUI framework for [Bun](https://bun.sh).
